@@ -138,6 +138,61 @@ final class MTPBackend: FileBackend {
         }
     }
 
+    /// MTP's GetThumb: the phone's own preview of a photo, a few KB instead of the whole file.
+    func thumbnailData(_ item: RemoteItem, maxBytes: Int64) async -> Data? {
+        try? await onDevice { device -> Data? in
+            var bytes: UnsafeMutablePointer<UInt8>?
+            var size: UInt32 = 0
+            guard LIBMTP_Get_Thumbnail(device, item.objectID, &bytes, &size) == 0, let bytes, size > 0 else {
+                LIBMTP_Clear_Errorstack(device)
+                return nil
+            }
+            defer { free(bytes) }
+            return Data(bytes: bytes, count: Int(size))
+        }
+    }
+
+    func read(_ item: RemoteItem, offset: Int64, length: Int) async throws -> Data {
+        try await onDevice { device in
+            var bytes: UnsafeMutablePointer<UInt8>?
+            var size: UInt32 = 0
+            guard LIBMTP_GetPartialObject(device, item.objectID, UInt64(offset), UInt32(length), &bytes, &size) == 0 else {
+                throw Self.failure(device, "Couldn't read “\(item.name)” from the phone.")
+            }
+            guard let bytes else { return Data() }
+            defer { free(bytes) }
+            return Data(bytes: bytes, count: Int(size))
+        }
+    }
+
+    func status() async -> PhoneStatus {
+        (try? await onDevice { device in
+            var status = PhoneStatus()
+            // MTP's standard BatteryLevel device property (0x5001); Android reports it, but not charging.
+            var maximum: UInt8 = 0, current: UInt8 = 0
+            if LIBMTP_Get_Batterylevel(device, &maximum, &current) == 0, maximum > 0 {
+                status.batteryPercent = Int(current) * 100 / Int(maximum)
+            } else {
+                LIBMTP_Clear_Errorstack(device)
+            }
+            if LIBMTP_Get_Storage(device, LIBMTP_STORAGE_SORTBY_NOTSORTED) != 0 {
+                LIBMTP_Clear_Errorstack(device)
+            }
+            var free: UInt64 = 0, total: UInt64 = 0
+            var storage = device.pointee.storage
+            while let current = storage {
+                free += current.pointee.FreeSpaceInBytes
+                total += current.pointee.MaxCapacity
+                storage = current.pointee.next
+            }
+            if total > 0 {
+                status.freeBytes = Int64(clamping: free)
+                status.totalBytes = Int64(clamping: total)
+            }
+            return status
+        }) ?? PhoneStatus()
+    }
+
     // MARK: - Browsing
 
     func roots() async throws -> [RemoteItem] {

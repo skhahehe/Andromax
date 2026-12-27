@@ -15,17 +15,34 @@ When both are available Andromax picks ADB and lets you switch with one click. A
 
 Andromax is and will always be **free and open source**.
 
+![Camera folder with real thumbnails, NEW tags for photos taken since you last connected, and live battery and free space](docs/screenshots/grid.png)
+
+| Click a file to preview it | Expand to look closer |
+|---|---|
+| ![Single-click preview in the side column](docs/screenshots/preview.png) | ![Full-size viewer with previous/next and Copy to Mac](docs/screenshots/viewer.png) |
+
+![Every copy is shown as a boarding pass: from, to, files, size, speed, time left](docs/screenshots/copying.png)
+
+*Screenshots use the built-in demo phone (generated pictures), not anyone's real files.*
+
 ## Features
+
+- **See before you copy.** Real photo and video thumbnails; one click previews a file in the side column (videos and music play), **Expand** or double-click opens a big viewer, ← → step through the folder
+- **Videos stream straight from the phone.** Even multi-GB videos start playing in about a second and can be scrubbed, no copy first
+- **Every copy is a boarding pass:** from, to, files, size, live speed and time left, then a "Copies today" board
+- **NEW tags** on everything added since you last connected the phone, with a one-click **Copy to Mac** for all of them
+- **Battery and free space** from the phone, over MTP as well as ADB
 
 - Native SwiftUI app, universal binary for **Intel and Apple Silicon** Macs (macOS 13 Ventura or later)
 - Detects phones the moment they are plugged in and opens their main storage
 - Drag files and folders from Finder into the window to copy them to the phone
-- Copy to Downloads (double-click or the toolbar), Copy to…, or Move to Mac (copy, then delete from the phone)
+- Copy to Downloads (toolbar, right-click, or the viewer), Copy to…, or Move to Mac (copy, then delete from the phone)
 - Folders upload and download with everything inside them
 - Live progress with speed, a queue for several transfers, and cancel
 - Asks before replacing files that already exist on the phone; never overwrites anything on your Mac
 - New folder, rename, delete, search, sort, show/hide hidden files
-- Opens folders with thousands of photos (DCIM/Camera) in a couple of seconds over MTP
+- Opens folders with thousands of photos (DCIM/Camera) in a couple of seconds; folders you have opened reopen instantly
+- Thumbnails load lazily (only what's on screen, four at a time) and are cached on disk, so each photo is read from the phone once
 - Sets itself up: on first run, if the Mac has no `adb`, Andromax downloads Google's official Android platform-tools (about 16 MB), checks they are signed by Google, and uses them. An `adb` you already have (Android Studio, Homebrew) is always preferred
 
 ## Tested phones
@@ -71,7 +88,8 @@ On its very first run Andromax also sets up ADB in the background (sidebar: "Set
 | To… | Do this |
 |---|---|
 | Copy to the phone | Drag files/folders from Finder into the window, or click **Copy to Phone** |
-| Copy to the Mac | Select items and click **Copy to Mac** (goes to Downloads), double-click a file, or right-click → **Copy to…** |
+| Look at a file | Click it to preview it in the side column; double-click, press Space or click **Expand** for the big viewer |
+| Copy to the Mac | Select items and click **Copy to Mac** (goes to Downloads), right-click → **Copy to…**, or **Copy to Mac** in a preview |
 | Move to the Mac | Right-click → **Move to Mac…** — originals are deleted from the phone only after they are copied |
 | Open a folder | Double-click it; use the path bar or ⌘↑ to go back up |
 | New folder / rename / delete | Toolbar, right-click menu, ⇧⌘N, or the Delete key |
@@ -105,11 +123,19 @@ scripts/package.sh                  # universal Andromax.app + DMG in build/
 
 `scripts/package.sh` is exactly what CI runs.
 
+**No phone handy?** Start the app with `-demo YES` (in Xcode: Product → Scheme → Edit Scheme → Arguments) to get a made-up "Pixel 8" with generated photos. It never touches a real device, and copies to the Mac write the generated pictures.
+
 ### Project layout
 
 ```
 Andromax/Andromax/
   AndromaxApp.swift, ContentView.swift, BrowserView.swift   UI
+  CopiesColumn.swift   side preview, boarding pass, "Copies today" board
+  Viewer.swift         big viewer and the shared media view (photos, streaming video, Quick Look)
+  Theme.swift          colours, type and small shared pieces
+  Thumbnails.swift     lazy, disk-cached thumbnails
+  PhoneStream.swift    plays video/audio off the phone in cached 4 MB chunks with read-ahead
+  DemoBackend.swift    the demo phone (-demo YES)
   Browser.swift        navigation, file operations, transfer queue
   DeviceStore.swift    USB hotplug, ADB polling, merging MTP + ADB into one phone
   ADB.swift, ADBBackend.swift    adb process runner and file backend

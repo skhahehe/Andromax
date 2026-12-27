@@ -140,8 +140,21 @@ final class TransferControl {
 }
 
 /// A way of talking to one phone's file system.
+/// Battery and storage as the phone reports them; nil where the connection can't tell.
+struct PhoneStatus: Equatable {
+    var batteryPercent: Int?
+    var charging: Bool?
+    var freeBytes: Int64?
+    var totalBytes: Int64?
+}
+
 protocol FileBackend: AnyObject {
     var transport: Transport { get }
+    func status() async -> PhoneStatus
+    /// A complete small preview image, or else the first `maxBytes` of the file; nil if neither.
+    func thumbnailData(_ item: RemoteItem, maxBytes: Int64) async -> Data?
+    /// `length` bytes of a file from `offset` (fewer at the end); lets video play while it streams.
+    func read(_ item: RemoteItem, offset: Int64, length: Int) async throws -> Data
     func roots() async throws -> [RemoteItem]
     func list(_ directory: RemoteItem) async throws -> [RemoteItem]
     func makeDirectory(named name: String, in directory: RemoteItem) async throws

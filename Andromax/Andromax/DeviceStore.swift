@@ -115,6 +115,10 @@ final class DeviceStore: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
+        if DemoBackend.isOn {
+            devices = [DemoBackend.device]
+            return
+        }
 
         usb.onChange = { [weak self] in
             Task { @MainActor in self?.scheduleMTPScan() }

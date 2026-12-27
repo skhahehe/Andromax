@@ -10,9 +10,9 @@ struct AndromaxApp: App {
             ContentView()
                 .environmentObject(store)
                 .environmentObject(browser)
-                .preferredColorScheme(.dark)
-                .frame(minWidth: 780, minHeight: 460)
+                .preferredColorScheme(.light)
+                .frame(minWidth: 1040, minHeight: 560)
         }
-        .defaultSize(width: 1000, height: 640)
+        .defaultSize(width: 1360, height: 820)
     }
 }

@@ -1,8 +1,9 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import QuickLook
 
 struct BrowserView: View {
-    @EnvironmentObject private var browser: Browser
+    @EnvironmentObject fileprivate var browser: Browser
 
     @State private var dropTargeted = false
     @State private var showNewFolder = false
@@ -15,22 +16,18 @@ struct BrowserView: View {
         VStack(spacing: 0) {
             if browser.device != nil, browser.transport != nil {
                 PathBar()
-                Divider()
+                Rectangle().fill(Color(hex: 0xE1E4E7)).frame(height: 1)
+                if !browser.newItems.isEmpty && !browser.newDismissed { newStrip }
             }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
-                    if dropTargeted && browser.canModify {
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(Color.white, lineWidth: 2)
-                            .padding(6)
-                            .allowsHitTesting(false)
-                    }
+                    if dropTargeted && browser.canModify { dropOverlay }
                 }
-            Divider()
+            Rectangle().fill(Color(hex: 0xE1E4E7)).frame(height: 1)
             BottomBar()
         }
-        .background(Color.black)
+        .background(Color.white)
         .navigationTitle(browser.crumbs.last?.name ?? browser.device?.name ?? "Andromax")
         .toolbar { toolbar }
         .searchable(text: $browser.search, prompt: "Search this folder")
@@ -73,31 +70,156 @@ struct BrowserView: View {
     private var content: some View {
         if let device = browser.device {
             if browser.transport == nil {
-                Guidance(symbol: "lock.iphone", title: waitingTitle(device), steps: waitingSteps(device))
+                BigStep(label: "Step 2 of 2", title: waitingTitle(device), text: waitingSteps(device))
             } else if let problem = browser.problem {
-                VStack(spacing: 14) {
-                    Image(systemName: "exclamationmark.triangle").font(.system(size: 40)).foregroundStyle(.secondary)
-                    Text(problem).multilineTextAlignment(.center).frame(maxWidth: 440)
-                    Button("Try Again") { browser.retry() }
+                BigStep(label: "Couldn't open the phone", title: "TRY\nAGAIN", text: problem) {
+                    Button("Try Again") { browser.retry() }.buttonStyle(PassButtonStyle(primary: true))
                 }
-                .padding()
+            } else if browser.isLoading && browser.items.isEmpty {
+                BigStep(label: "Step 2 of 2", title: "OPENING\n\(device.name.uppercased())", text: "Reading the phone's storage. Big phones take a few seconds the first time.")
+            } else if browser.visibleItems.isEmpty && !browser.isLoading {
+                if browser.search.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("\((browser.crumbs.last?.name ?? "This folder").uppercased()) IS EMPTY").font(Theme.display(44))
+                        Text(browser.canModify ? "Drop files here to copy them to this folder on your \(device.name)." : "Nothing here.")
+                            .font(.system(size: 14)).foregroundStyle(Theme.slate)
+                    }
+                    .padding(.horizontal, 40)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .overlay(Rectangle().stroke(Theme.ink, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                    .padding(18)
+                } else {
+                    Text("Nothing in \(browser.crumbs.last?.name ?? "this folder") matches “\(browser.search)”.")
+                        .font(.system(size: 14)).foregroundStyle(Theme.slate)
+                        .padding(.vertical, 60).padding(.horizontal, 18)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+            } else if browser.viewMode == .grid && !browser.atRoots {
+                fileGrid
             } else {
                 fileTable
-                    .overlay {
-                        if browser.isLoading && browser.items.isEmpty {
-                            ProgressView().controlSize(.small)
-                        } else if browser.visibleItems.isEmpty && !browser.isLoading {
-                            Text(browser.search.isEmpty ? "This folder is empty — drop files here to copy them to the phone." : "No matches")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
             }
         } else {
-            Guidance(symbol: "cable.connector", title: "Connect your Android phone", steps: [
-                "Plug it into this Mac with a USB cable and unlock it.",
-                "On the phone, open the USB notification and choose File Transfer.",
-                "For faster transfers, turn on USB debugging in Developer options and tap Allow.",
-            ])
+            BigStep(label: "Step 1 of 2", title: "PLUG IN\nA PHONE", text: "Any Android phone and any USB cable. Unlock it and choose File Transfer in the USB notification. Andromax opens it here as soon as it's connected.")
+        }
+    }
+
+    private var fileGrid: some View {
+        let folders = browser.visibleItems.filter(\.isDirectory)
+        let files = browser.visibleItems.filter { !$0.isDirectory }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if !folders.isEmpty {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 6)], spacing: 6) {
+                        ForEach(folders) { item in
+                            FolderChip(item: item, selected: browser.selection.contains(item.id), query: browser.search)
+                                .modifier(TileActions(item: item, view: self))
+                        }
+                    }
+                }
+                if !files.isEmpty {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 6)], spacing: 10) {
+                        ForEach(files) { item in
+                            Tile(item: item, selected: browser.selection.contains(item.id), isNew: browser.isNew(item),
+                                 query: browser.search, thumbnails: browser.thumbnails)
+                                .modifier(TileActions(item: item, view: self))
+                        }
+                    }
+                }
+            }
+            .padding(EdgeInsets(top: 14, leading: 18, bottom: 14, trailing: 18))
+        }
+        .background(Color.white)
+        .contextMenu { contextMenu(for: []) }
+        .onDeleteCommand {
+            if !browser.selectedItems.isEmpty { deleteTargets = browser.selectedItems }
+        }
+    }
+
+    fileprivate struct TileActions: ViewModifier {
+        let item: RemoteItem
+        let view: BrowserView
+
+        func body(content: Content) -> some View {
+            content
+                // One recogniser so a single click selects at once instead of waiting out the double-click delay.
+                .onTapGesture {
+                    if (NSApp.currentEvent?.clickCount ?? 1) >= 2 { view.primary(item) } else { view.pick(item) }
+                }
+                // VoiceOver and other assistive tools press instead of tapping.
+                .accessibilityAction { view.pick(item) }
+                .accessibilityAction(named: item.isDirectory ? "Open" : "Look Closer") { view.primary(item) }
+                .onDrag { view.dragProvider(for: item) ?? NSItemProvider() }
+                .contextMenu {
+                    view.contextMenu(for: view.browser.selection.contains(item.id) ? view.browser.selectedItems : [item])
+                }
+        }
+    }
+
+    /// Click selects, Command-click adds or removes, Shift-click extends to the clicked tile.
+    fileprivate func pick(_ item: RemoteItem) {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.command) {
+            if browser.selection.contains(item.id) { browser.selection.remove(item.id) } else { browser.selection.insert(item.id) }
+        } else if flags.contains(.shift), let anchor = browser.visibleItems.firstIndex(where: { browser.selection.contains($0.id) }),
+                  let target = browser.visibleItems.firstIndex(of: item) {
+            browser.selection = Set(browser.visibleItems[min(anchor, target)...max(anchor, target)].map(\.id))
+        } else {
+            browser.selection = [item.id]
+        }
+    }
+
+    fileprivate func primary(_ item: RemoteItem) {
+        if item.isDirectory {
+            browser.open(item)
+        } else {
+            // Look before you copy: files open in the viewer, which has Copy to Mac.
+            browser.selection = [item.id]
+            browser.viewing = item
+        }
+    }
+
+    private var newStrip: some View {
+        let fresh = browser.newItems
+        let total = fresh.reduce(Int64(0)) { $0 + $1.size }
+        return HStack(spacing: 12) {
+            Text("\(fresh.count) NEW").font(Theme.display(15)).tracking(0.6)
+                .padding(.horizontal, 7).padding(.vertical, 1).background(Theme.alert)
+            Text("since you last connected\(browser.newSince.map { ", \(Format.date.string(from: $0))" } ?? "") · \(Format.bytes(total))")
+                .font(.system(size: 13)).foregroundStyle(Theme.slate).lineLimit(1)
+            Spacer()
+            Button("Copy to Mac") {
+                browser.download(fresh, to: Browser.downloadsFolder)
+                browser.newDismissed = true
+            }
+            .buttonStyle(PassButtonStyle(primary: true))
+            Button("Not now") { browser.newDismissed = true }.buttonStyle(PassButtonStyle())
+        }
+        .padding(.horizontal, 18).padding(.vertical, 10)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color(hex: 0xE1E4E7)).frame(height: 1) }
+    }
+
+    private var dropOverlay: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            FieldLabel("Drop to copy").foregroundStyle(Theme.ink)
+            Text("MAC → \((browser.device?.name ?? "PHONE").uppercased())").font(Theme.display(64)).lineLimit(1).minimumScaleFactor(0.4)
+            Text("into \(browser.crumbs.last?.name ?? "this folder")\(browser.status.freeBytes.map { " · \(Format.bytes($0)) free" } ?? "")")
+                .font(.system(size: 14))
+        }
+        .padding(.horizontal, 48)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(Theme.alert.opacity(0.14))
+        .overlay(Rectangle().stroke(Theme.ink, lineWidth: 2))
+        .padding(10)
+        .allowsHitTesting(false)
+    }
+
+    private func preview() {
+        if browser.viewing != nil {
+            browser.cancelPreviews()
+            browser.viewing = nil
+        } else if let item = browser.selectedItems.first(where: { !$0.isDirectory }) {
+            browser.viewing = item
         }
     }
 
@@ -106,17 +228,20 @@ struct BrowserView: View {
             TableColumn("Name", value: \.name) { item in
                 HStack(spacing: 8) {
                     Image(systemName: browser.atRoots ? "internaldrive.fill" : item.symbol)
-                        .foregroundStyle(item.isDirectory ? .primary : .secondary)
+                        .foregroundStyle(item.isDirectory ? Theme.ink : Theme.steel)
                         .frame(width: 18)
-                    Text(item.name).lineLimit(1).truncationMode(.middle)
+                    Text(highlighted(item.name, browser.search)).lineLimit(1).truncationMode(.middle)
+                    if browser.isNew(item) {
+                        Text("NEW").font(Theme.display(12)).tracking(0.6).padding(.horizontal, 4).background(Theme.alert)
+                    }
                 }
             }
             TableColumn("Size", value: \.size) { item in
-                Text(item.sizeText).foregroundStyle(.secondary).monospacedDigit()
+                Text(item.sizeText).foregroundStyle(Theme.slate).monospacedDigit()
             }
             .width(min: 70, ideal: 100, max: 160)
             TableColumn("Modified", value: \.modifiedSort) { item in
-                Text(item.modifiedText).foregroundStyle(.secondary)
+                Text(item.modifiedText).foregroundStyle(Theme.slate)
             }
             .width(min: 120, ideal: 170, max: 240)
         } rows: {
@@ -126,17 +251,11 @@ struct BrowserView: View {
         }
         .scrollContentBackground(.hidden)
         .plainRows()
-        .background(Color.black)
+        .background(Color.white)
         .contextMenu(forSelectionType: RemoteItem.ID.self) { ids in
             contextMenu(for: browser.items.filter { ids.contains($0.id) })
         } primaryAction: { ids in
-            if let item = browser.items.first(where: { ids.contains($0.id) }) {
-                if item.isDirectory {
-                    browser.open(item)
-                } else {
-                    browser.download([item], to: Browser.downloadsFolder)
-                }
-            }
+            if let item = browser.items.first(where: { ids.contains($0.id) }) { primary(item) }
         }
         .onDeleteCommand {
             if !browser.selectedItems.isEmpty { deleteTargets = browser.selectedItems }
@@ -144,7 +263,7 @@ struct BrowserView: View {
     }
 
     @ViewBuilder
-    private func contextMenu(for targets: [RemoteItem]) -> some View {
+    fileprivate func contextMenu(for targets: [RemoteItem]) -> some View {
         if browser.atRoots {
             if let first = targets.first { Button("Open") { browser.open(first) } }
         } else if targets.isEmpty {
@@ -190,6 +309,20 @@ struct BrowserView: View {
                 .pickerStyle(.segmented)
                 .help("ADB is faster; MTP works without USB debugging")
             }
+            Picker("View", selection: $browser.viewMode) {
+                Label("Grid", systemImage: "square.grid.2x2").tag(Browser.ViewMode.grid)
+                Label("List", systemImage: "list.bullet").tag(Browser.ViewMode.list)
+            }
+            .pickerStyle(.segmented)
+            .help("Show as grid or list")
+
+            Button(action: preview) {
+                Label("Look Closer", systemImage: "eye")
+            }
+            .disabled(browser.viewing == nil && !browser.selectedItems.contains { !$0.isDirectory })
+            .keyboardShortcut(.space, modifiers: [])
+            .help("Expand the selected file (Space)")
+
             Button(action: beginNewFolder) {
                 Label("New Folder", systemImage: "folder.badge.plus")
             }
@@ -275,7 +408,7 @@ struct BrowserView: View {
     }
 
     /// Lets a file be dragged straight to Finder; the copy starts when it is dropped.
-    private func dragProvider(for item: RemoteItem) -> NSItemProvider? {
+    fileprivate func dragProvider(for item: RemoteItem) -> NSItemProvider? {
         guard !browser.atRoots, !item.isDirectory else { return nil }
         let provider = NSItemProvider()
         provider.suggestedName = item.name
@@ -296,17 +429,14 @@ struct BrowserView: View {
     }
 
     private func waitingTitle(_ device: PhoneDevice) -> String {
-        device.adbState == "unauthorized" ? "Allow this Mac on your phone" : "\(device.name) isn't ready yet"
+        device.adbState == "unauthorized" ? "TAP ALLOW\nON THE PHONE" : "UNLOCK\nTHE PHONE"
     }
 
-    private func waitingSteps(_ device: PhoneDevice) -> [String] {
+    private func waitingSteps(_ device: PhoneDevice) -> String {
         if device.adbState == "unauthorized" {
-            return [
-                "Unlock the phone and tap Allow on the “Allow USB debugging?” prompt.",
-                "No prompt? Unplug and replug the cable, or choose File Transfer from the USB notification instead.",
-            ]
+            return "Unlock it and tap Allow on “Allow USB debugging?”. No prompt? Replug the cable, or choose File Transfer in the USB notification instead."
         }
-        return ["Unplug the cable, plug it back in and unlock the phone."]
+        return "Then choose File Transfer in the USB notification. Still nothing? Unplug the cable and plug it back in."
     }
 
     private func presence<Value>(of value: Binding<Value?>) -> Binding<Bool> {
@@ -328,31 +458,127 @@ private extension View {
     }
 }
 
-private struct Guidance: View {
-    let symbol: String
+/// One next step at a time, said big.
+private struct BigStep<Accessory: View>: View {
+    let label: String
     let title: String
-    let steps: [String]
+    let text: String
+    @ViewBuilder var accessory: Accessory
 
     var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: symbol).font(.system(size: 44, weight: .light)).foregroundStyle(.secondary)
-            Text(title).font(.title2.weight(.semibold))
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text("\(index + 1)")
-                            .font(.caption.weight(.bold))
-                            .frame(width: 18, height: 18)
-                            .background(Circle().fill(Color.white))
-                            .foregroundStyle(.black)
-                        Text(step).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 10) {
+            FieldLabel(label)
+            Text(title).font(Theme.display(84)).lineSpacing(-12).minimumScaleFactor(0.5).lineLimit(3)
+            Text(text).font(.system(size: 15)).foregroundStyle(Theme.slate).lineSpacing(3)
+                .frame(maxWidth: 440, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            accessory.padding(.top, 6)
+        }
+        .padding(.horizontal, 56)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}
+
+extension BigStep where Accessory == EmptyView {
+    init(label: String, title: String, text: String) {
+        self.init(label: label, title: title, text: text) { EmptyView() }
+    }
+}
+
+/// A file as a tile: kind colour, kind mark, and the NEW tag when it arrived since last time.
+private struct Tile: View {
+    let item: RemoteItem
+    let selected: Bool
+    let isNew: Bool
+    let query: String
+    let thumbnails: Thumbnails
+    @State private var image: NSImage?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ZStack(alignment: .topLeading) {
+                Rectangle().fill(Theme.tiles[abs(item.name.hashValue) % Theme.tiles.count])
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        if let image {
+                            Image(nsImage: image).resizable().scaledToFill()
+                                .overlay {
+                                    if PhoneStream.isVideo(item) {
+                                        Image(systemName: "play.circle.fill").font(.system(size: 28))
+                                            .foregroundStyle(.white.opacity(0.9)).shadow(radius: 3)
+                                    }
+                                }
+                        } else {
+                            mark
+                        }
                     }
+                    .clipped()
+                if isNew {
+                    Text("NEW").font(Theme.display(12)).tracking(0.7).padding(.horizontal, 5).background(Theme.alert).foregroundStyle(Theme.ink)
                 }
             }
-            .frame(maxWidth: 420, alignment: .leading)
+            .overlay(Rectangle().stroke(Theme.ink, lineWidth: selected ? 3 : 0))
+            Text(highlighted(item.name, query))
+                .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                .lineLimit(1).truncationMode(.middle)
         }
-        .padding(32)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.name + (isNew ? ", new" : ""))
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .task(id: item.id) {
+            image = thumbnails.cached(item)
+            guard image == nil else { return }
+            // Lazy: a tile that's only scrolled past never starts a phone read.
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard !Task.isCancelled else { return }
+            image = await thumbnails.load(item)
+        }
     }
+
+    @ViewBuilder
+    private var mark: some View {
+        let ext = (item.name as NSString).pathExtension.uppercased()
+        if item.isDirectory {
+            Image(systemName: "folder.fill").font(.system(size: 30)).foregroundStyle(Theme.ink)
+        } else if item.symbol == "photo.fill" || item.symbol == "film.fill" {
+            Image(systemName: item.symbol == "film.fill" ? "play.circle.fill" : "photo").font(.system(size: 28)).foregroundStyle(.white.opacity(0.85))
+        } else {
+            Text(ext.isEmpty ? "FILE" : String(ext.prefix(4))).font(Theme.display(26)).foregroundStyle(.white)
+        }
+    }
+}
+
+/// Folders take a slim row, so the photos get the space.
+private struct FolderChip: View {
+    let item: RemoteItem
+    let selected: Bool
+    let query: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "folder.fill").font(.system(size: 14))
+            Text(highlighted(item.name, query)).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 34)
+        .background(selected ? Theme.ink : Theme.panel)
+        .foregroundStyle(selected ? Color.white : Theme.ink)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Folder \(item.name)")
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// Marks the search match in yellow, like a highlighter on a printed list.
+private func highlighted(_ name: String, _ query: String) -> AttributedString {
+    var text = AttributedString(name)
+    if !query.isEmpty, let range = text.range(of: query, options: .caseInsensitive) {
+        text[range].backgroundColor = Theme.alert
+        text[range].foregroundColor = Theme.ink
+    }
+    return text
 }
 
 private struct PathBar: View {
@@ -370,7 +596,7 @@ private struct PathBar: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
         }
-        .background(Color(white: 0.07))
+        .background(Theme.chrome)
     }
 
     private func crumb(_ title: String, symbol: String?, depth: Int) -> some View {
@@ -383,7 +609,7 @@ private struct PathBar: View {
                 Text(title).lineLimit(1)
             }
             .font(.callout.weight(isCurrent ? .semibold : .regular))
-            .foregroundStyle(isCurrent ? .primary : .secondary)
+            .foregroundStyle(isCurrent ? Theme.ink : Theme.steel)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -397,9 +623,7 @@ private struct BottomBar: View {
 
     var body: some View {
         Group {
-            if let activity = browser.activity {
-                transfer(activity)
-            } else if let summary = browser.summary {
+            if let summary = browser.summary, summary.isError {
                 finished(summary)
             } else {
                 status
@@ -408,7 +632,7 @@ private struct BottomBar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(white: 0.07))
+        .background(Color.white)
     }
 
     private var status: some View {
@@ -428,31 +652,7 @@ private struct BottomBar: View {
             }
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
-    }
-
-    private func transfer(_ activity: Browser.Activity) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                Text(activity.title).fontWeight(.semibold)
-                Text(activity.name).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                Spacer()
-                if activity.count > 1 { Text("\(activity.index) of \(activity.count)").foregroundStyle(.secondary) }
-                if let rate = activity.rate { Text(rate).foregroundStyle(.secondary).monospacedDigit() }
-                if let fraction = activity.fraction { Text("\(Int(fraction * 100))%").monospacedDigit() }
-                Button(action: browser.cancelTransfers) {
-                    Image(systemName: "xmark.circle.fill")
-                }
-                .buttonStyle(.plain)
-                .help("Cancel")
-            }
-            .font(.callout)
-            if let fraction = activity.fraction {
-                ProgressView(value: fraction).tint(.white)
-            } else {
-                ProgressView().progressViewStyle(.linear).tint(.white)
-            }
-        }
+        .foregroundStyle(Theme.slate)
     }
 
     private func finished(_ summary: Browser.Summary) -> some View {

@@ -11,7 +11,25 @@ final class Browser: ObservableObject {
         var index: Int
         var count: Int
         var rate: String?
+        var bytesPerSecond: Double?
+        var totalBytes: Int64?
     }
+
+    /// One line on the "Copies today" board; the newest is shown as the pass.
+    struct CopyRecord: Identifiable {
+        enum State { case copying, arrived, failed, cancelled }
+        let id: Int
+        let toPhone: Bool
+        let name: String
+        let files: Int
+        let bytes: Int64?
+        let folder: String
+        let started = Date()
+        var state: State = .copying
+        var reveal: [URL] = []
+    }
+
+    enum ViewMode: String { case grid, list }
 
     struct Summary {
         let text: String
@@ -28,37 +46,69 @@ final class Browser: ObservableObject {
 
     @Published private(set) var device: PhoneDevice?
     @Published private(set) var transport: Transport?
-    @Published private(set) var crumbs: [RemoteItem] = []
-    @Published private(set) var items: [RemoteItem] = []
+    @Published private(set) var crumbs: [RemoteItem] = [] { didSet { relist() } }
+    @Published private(set) var items: [RemoteItem] = [] { didSet { relist() } }
     @Published private(set) var isLoading = false
     /// Name of the folder being opened, shown at the bottom while a big folder loads.
     @Published private(set) var opening: String?
     @Published private(set) var problem: String?
     @Published private(set) var activity: Activity?
     @Published var selection = Set<RemoteItem.ID>()
-    @Published var search = ""
-    @Published var showHidden = false
-    @Published var sortOrder = [KeyPathComparator(\RemoteItem.name, comparator: .localizedStandard)]
+    @Published var search = "" { didSet { if search != oldValue { relist() } } }
+    @Published var showHidden = false { didSet { relist() } }
+    /// Newest first, like the phone's own gallery; list view headers change it.
+    @Published var sortOrder = [KeyPathComparator(\RemoteItem.modifiedSort, order: .reverse)] { didSet { relist() } }
     @Published var alertMessage: String?
     @Published var summary: Summary?
     @Published var conflict: Conflict?
+    @Published private(set) var status = PhoneStatus()
+    @Published private(set) var copies: [CopyRecord] = []
+    /// Items changed after this were added since the previous connection and get a NEW tag.
+    @Published private(set) var newSince: Date? { didSet { relist() } }
+    @Published var newDismissed = false
+    @Published var viewMode = ViewMode(rawValue: UserDefaults.standard.string(forKey: "viewMode") ?? "") ?? .grid {
+        didSet { UserDefaults.standard.set(viewMode.rawValue, forKey: "viewMode") }
+    }
 
-    private var backend: FileBackend?
+    private var backend: FileBackend? {
+        didSet {
+            thumbnails.backend = backend
+            thumbnails.reset()
+        }
+    }
+    let thumbnails = Thumbnails()
+    /// The file open in the big viewer.
+    @Published var viewing: RemoteItem?
+    /// Files already fetched for the viewer, so stepping back is instant.
+    private var previewFiles: [String: URL] = [:]
+    private var runningListed = true
+    /// Folders seen this session, shown instantly on revisit while a fresh listing loads.
+    private var listings: [String: [RemoteItem]] = [:]
     private var connectionKey: String?
     private var chosenTransport: Transport?
     private var generation = 0
     private var connecting: Task<Void, Never>?
+    private var statusPoll: Task<Void, Never>?
 
     var atRoots: Bool { crumbs.isEmpty }
     var canModify: Bool { backend != nil && !crumbs.isEmpty }
 
-    var visibleItems: [RemoteItem] {
+    /// Filtered and sorted once per change, not on every redraw: big folders hold thousands of items.
+    @Published private(set) var visibleItems: [RemoteItem] = []
+    @Published private(set) var newItems: [RemoteItem] = []
+
+    private func relist() {
         var list = items
         if !showHidden { list.removeAll(where: \.isHidden) }
         if !search.isEmpty { list = list.filter { $0.name.localizedCaseInsensitiveContains(search) } }
-        if atRoots { return list }
-        list.sort(using: sortOrder)
-        return list.filter(\.isDirectory) + list.filter { !$0.isDirectory }
+        if !atRoots {
+            list.sort(using: sortOrder)
+            // Folders stay A–Z whatever the files are sorted by; nobody looks for DCIM by date.
+            let folders = list.filter(\.isDirectory).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            list = folders + list.filter { !$0.isDirectory }
+        }
+        visibleItems = list
+        newItems = atRoots ? [] : list.filter(isNew)
     }
 
     var selectedItems: [RemoteItem] {
@@ -112,6 +162,11 @@ final class Browser: ObservableObject {
         search = ""
         problem = nil
         isLoading = false
+        statusPoll?.cancel()
+        status = PhoneStatus()
+        listings = [:]
+        previewFiles = [:]
+        viewing = nil
 
         guard let device, let choice else { return }
         isLoading = true
@@ -123,18 +178,20 @@ final class Browser: ObservableObject {
             do {
                 let opened: FileBackend
                 switch choice {
-                case .adb: opened = ADBBackend(serial: device.adbSerial ?? "")
+                case .adb: opened = device.id == DemoBackend.device.id ? DemoBackend() : ADBBackend(serial: device.adbSerial ?? "")
                 case .mtp:
                     guard let ref = device.mtp else { throw TransferError("The phone is no longer in File Transfer mode.") }
                     opened = try await MTPBackend.open(ref)
                 }
                 guard current == generation else { opened.close(); return }
                 backend = opened
+                markConnected(device)
+                pollStatus(opened, generation: current)
                 let roots = try await opened.roots()
                 guard current == generation else { return }
                 // Land straight in the main storage; the device level stays one click away.
                 if let first = roots.first {
-                    let listing = try await opened.list(first)
+                    let listing = try await fetch(first, from: opened)
                     guard current == generation else { return }
                     crumbs = [first]
                     items = listing
@@ -150,7 +207,87 @@ final class Browser: ObservableObject {
         }
     }
 
+    private func markConnected(_ device: PhoneDevice) {
+        let key = "lastConnected.\(device.id)"
+        let previous = UserDefaults.standard.object(forKey: key) as? Date
+        if newSince == nil || previous != nil { newSince = previous }
+        newDismissed = false
+        UserDefaults.standard.set(Date(), forKey: key)
+    }
+
+    /// Every 15 s, and right after each copy so free space is current; the MTP reads take milliseconds.
+    private func pollStatus(_ backend: FileBackend, generation current: Int) {
+        statusPoll?.cancel()
+        statusPoll = Task {
+            while !Task.isCancelled {
+                let fresh = await backend.status()
+                guard !Task.isCancelled, backend === self.backend else { return }
+                status = fresh
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+            }
+        }
+    }
+
+    func isNew(_ item: RemoteItem) -> Bool {
+        guard let newSince, let modified = item.modified, !item.isDirectory else { return false }
+        return modified > newSince
+    }
+
+
     // MARK: - Navigation
+
+    /// Opens the first of `candidates` that exists in the main storage, e.g. [["DCIM", "Camera"]].
+    /// An empty path opens the storage itself. Used by the sidebar shortcuts.
+    func go(to candidates: [[String]]) {
+        guard let backend else { return }
+        generation += 1
+        let current = generation
+        isLoading = true
+        opening = candidates.first?.last ?? device?.name
+        Task {
+            defer { if current == generation { opening = nil; isLoading = false } }
+            do {
+                // The storage already open needs no phone round trip.
+                var storage = crumbs.first
+                if storage == nil { storage = try await backend.roots().first }
+                guard let storage else { return }
+                let topCached = listings[storage.id]
+                let top: [RemoteItem]
+                if let topCached { top = topCached } else { top = try await fetch(storage, from: backend) }
+                for names in candidates {
+                    var path = [storage]
+                    var listing = top
+                    var usedCache = topCached != nil
+                    var found = true
+                    for name in names {
+                        guard let next = listing.first(where: { $0.isDirectory && $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+                            found = false
+                            break
+                        }
+                        path.append(next)
+                        let cached = listings[next.id]
+                        if let cached { listing = cached } else { listing = try await fetch(next, from: backend) }
+                        usedCache = cached != nil
+                    }
+                    guard found else { continue }
+                    guard current == generation else { return }
+                    selection = []
+                    search = ""
+                    crumbs = path
+                    items = listing
+                    problem = nil
+                    // Shown from memory at once; now check the phone for changes.
+                    if usedCache { refresh() }
+                    return
+                }
+                guard current == generation else { return }
+                alertMessage = "There's no “\(candidates.first?.last ?? "")” folder on this phone."
+            } catch {
+                guard current == generation else { return }
+                alertMessage = error.localizedDescription
+            }
+        }
+    }
 
     func open(_ item: RemoteItem) {
         guard item.isDirectory else { return }
@@ -178,12 +315,19 @@ final class Browser: ObservableObject {
         let current = generation
         isLoading = true
         opening = keepSelection ? nil : path.last?.name ?? device?.name
+        if !keepSelection, let last = path.last, let cached = listings[last.id] {
+            selection = []
+            search = ""
+            crumbs = path
+            items = cached
+            opening = nil
+        }
         Task {
             defer { if current == generation { opening = nil } }
             do {
                 let listing: [RemoteItem]
                 if let directory = path.last {
-                    listing = try await backend.list(directory)
+                    listing = try await fetch(directory, from: backend)
                 } else {
                     listing = try await backend.roots()
                 }
@@ -201,6 +345,12 @@ final class Browser: ObservableObject {
             }
             isLoading = false
         }
+    }
+
+    private func fetch(_ directory: RemoteItem, from backend: FileBackend) async throws -> [RemoteItem] {
+        let listing = try await backend.list(directory)
+        if backend === self.backend { listings[directory.id] = listing }
+        return listing
     }
 
     // MARK: - File operations
@@ -254,6 +404,8 @@ final class Browser: ObservableObject {
         var downloads: [RemoteItem] = []
         var destination: URL?
         var deleteAfterwards = false
+        /// Previews stay off the copies board.
+        var listed = true
         var completion: ((Result<[URL], Error>) -> Void)?
     }
 
@@ -269,6 +421,8 @@ final class Browser: ObservableObject {
     private var weights: [Int64] = []
     private var bytesKnown = false
     private var rateSample: (time: Date, bytes: Double)?
+    /// Progress callbacks arrive hundreds of times a second; the UI only needs about 15.
+    private var lastPublish = Date.distantPast
 
     static var downloadsFolder: URL {
         FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSHomeDirectory())
@@ -312,7 +466,7 @@ final class Browser: ObservableObject {
     }
 
     /// Downloads one item into a temporary folder; used when a file is dragged out to Finder.
-    func fetchForDrag(_ item: RemoteItem) async throws -> URL {
+    func fetchForDrag(_ item: RemoteItem, listed: Bool = true) async throws -> URL {
         guard let backend else { throw TransferError("The phone was disconnected.") }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Andromax-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -320,6 +474,7 @@ final class Browser: ObservableObject {
             var job = Job(kind: .download, backend: backend)
             job.downloads = [item]
             job.destination = folder
+            job.listed = listed
             job.completion = { result in
                 continuation.resume(with: result.flatMap { urls in
                     urls.first.map(Result.success) ?? .failure(TransferError("Couldn't copy “\(item.name)”."))
@@ -327,6 +482,29 @@ final class Browser: ObservableObject {
             }
             enqueue(job)
         }
+    }
+
+    /// Fetches a whole file into a temporary folder for the viewer; off the copies board.
+    func previewFile(_ item: RemoteItem) async throws -> URL {
+        if let url = previewFiles[item.id], FileManager.default.fileExists(atPath: url.path) { return url }
+        let url = try await fetchForDrag(item, listed: false)
+        previewFiles[item.id] = url
+        return url
+    }
+
+    func stream(_ item: RemoteItem) -> PhoneStream? {
+        guard let backend, PhoneStream.canStream(item) else { return nil }
+        return PhoneStream(item: item, backend: backend)
+    }
+
+    /// Stops viewer downloads (running or queued) without touching real copies.
+    func cancelPreviews() {
+        pending.removeAll { job in
+            guard !job.listed else { return false }
+            job.completion?(.failure(CancellationError()))
+            return true
+        }
+        if running && !runningListed { control?.cancel() }
     }
 
     func cancelTransfers() {
@@ -344,8 +522,10 @@ final class Browser: ObservableObject {
         guard !running, !pending.isEmpty else { return }
         running = true
         let job = pending.removeFirst()
+        runningListed = job.listed
         Task {
             await run(job)
+            if let backend { pollStatus(backend, generation: generation) }
             running = false
             if pending.isEmpty { activity = nil }
             pump()
@@ -373,6 +553,17 @@ final class Browser: ObservableObject {
         }
         weights = weights.map { max($0, 1) }
         rateSample = nil
+        if bytesKnown { activity?.totalBytes = weights.reduce(0, +) }
+
+        let number = (copies.first?.id ?? 0) + 1
+        let place: String
+        if uploading {
+            place = job.directory?.name ?? "Phone"
+        } else {
+            place = job.completion == nil ? (job.destination?.lastPathComponent ?? "Mac") : "Finder"
+        }
+        if job.listed { copies.insert(CopyRecord(id: number, toPhone: uploading, name: count == 1 ? (names.first ?? "") : "\(count) items",
+                                 files: count, bytes: bytesKnown ? weights.reduce(0, +) : nil, folder: place), at: 0) }
 
         let control = TransferControl()
         let cursor = Cursor()
@@ -418,6 +609,13 @@ final class Browser: ObservableObject {
         }
         if job.backend === backend && (uploading || job.deleteAfterwards) { refresh() }
 
+        if let row = copies.firstIndex(where: { $0.id == number }) {
+            copies[row].state = cancelled ? .cancelled : failures.isEmpty ? .arrived : .failed
+            copies[row].reveal = job.completion == nil ? produced : []
+        }
+
+        // The viewer reports its own failures; keep previews out of the summary line.
+        guard job.listed else { return }
         let done = uploading ? count - failures.count : produced.count
         let noun = count == 1 ? "“\(names[0])”" : "\(done) of \(count) items"
         if cancelled {
@@ -432,17 +630,19 @@ final class Browser: ObservableObject {
 
     private func tick(index: Int, fraction: Double?, name: String?) {
         guard running, index == cursor.index, activity != nil, index < weights.count else { return }
-        if let name, !name.isEmpty { activity?.name = name }
+        if let name, !name.isEmpty, activity?.name != name { activity?.name = name }
         guard let fraction else {
             if weights.count == 1 { activity?.fraction = nil }
             return
         }
+        let now = Date()
+        guard fraction >= 1 || now.timeIntervalSince(lastPublish) >= 1.0 / 15 else { return }
+        lastPublish = now
         let total = Double(weights.reduce(0, +))
         let done = Double(weights.prefix(index).reduce(0, +)) + Double(weights[index]) * fraction
         activity?.fraction = min(done / total, 1)
 
         guard bytesKnown else { return }
-        let now = Date()
         guard let sample = rateSample else {
             rateSample = (now, done)
             return
@@ -451,6 +651,7 @@ final class Browser: ObservableObject {
         if elapsed >= 1 {
             let rate = max(done - sample.bytes, 0) / elapsed
             activity?.rate = "\(Format.bytes(Int64(rate)))/s"
+            activity?.bytesPerSecond = rate
             rateSample = (now, done)
         }
     }

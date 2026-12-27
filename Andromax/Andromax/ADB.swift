@@ -72,6 +72,17 @@ enum ADB {
     }
 
     static func run(_ arguments: [String]) async -> Output {
+        let (status, out, err) = await execute(arguments)
+        return Output(status: status, out: String(decoding: out, as: UTF8.self), err: String(decoding: err, as: UTF8.self))
+    }
+
+    /// Raw stdout, for binary output such as `exec-out`.
+    static func data(_ arguments: [String]) async -> Data? {
+        let (status, out, _) = await execute(arguments)
+        return status == 0 ? out : nil
+    }
+
+    private static func execute(_ arguments: [String]) async -> (Int32, Data, Data) {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
@@ -84,7 +95,7 @@ enum ADB {
                 do {
                     try process.run()
                 } catch {
-                    continuation.resume(returning: Output(status: -1, out: "", err: error.localizedDescription))
+                    continuation.resume(returning: (-1, Data(), Data(error.localizedDescription.utf8)))
                     return
                 }
                 var errData = Data()
@@ -97,10 +108,7 @@ enum ADB {
                 let outData = out.fileHandleForReading.readDataToEndOfFile()
                 group.wait()
                 process.waitUntilExit()
-                continuation.resume(returning: Output(
-                    status: process.terminationStatus,
-                    out: String(decoding: outData, as: UTF8.self),
-                    err: String(decoding: errData, as: UTF8.self)))
+                continuation.resume(returning: (process.terminationStatus, outData, errData))
             }
         }
     }

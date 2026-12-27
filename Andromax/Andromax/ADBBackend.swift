@@ -8,6 +8,57 @@ final class ADBBackend: FileBackend {
         self.serial = serial
     }
 
+    func thumbnailData(_ item: RemoteItem, maxBytes: Int64) async -> Data? {
+        await ADB.data(["-s", serial, "exec-out", "head -c \(maxBytes) \(ADB.quote(item.path))"])
+    }
+
+    func read(_ item: RemoteItem, offset: Int64, length: Int) async throws -> Data {
+        // dd seeks by whole blocks, so read the covering blocks and trim.
+        let block: Int64 = 65_536
+        let first = offset / block
+        let count = (offset + Int64(length) - 1) / block - first + 1
+        guard let data = await ADB.data(["-s", serial, "exec-out", "dd if=\(ADB.quote(item.path)) bs=\(block) skip=\(first) count=\(count) 2>/dev/null"]) else {
+            throw TransferError("Couldn't read “\(item.name)” from the phone.")
+        }
+        let start = Int(offset - first * block)
+        guard start < data.count else { return Data() }
+        return data.subdata(in: start..<min(start + length, data.count))
+    }
+
+    func status() async -> PhoneStatus {
+        var status = Self.parseBattery(await ADB.shell(serial, "dumpsys battery").out)
+        let df = Self.parseDF(await ADB.shell(serial, "df -k /sdcard").out)
+        status.freeBytes = df?.free
+        status.totalBytes = df?.total
+        return status
+    }
+
+    /// `dumpsys battery`: "level: 76", "scale: 100", "status: 2" (2 = charging, 5 = full).
+    static func parseBattery(_ text: String) -> PhoneStatus {
+        var values: [String: String] = [:]
+        for line in text.split(whereSeparator: \.isNewline) {
+            let parts = line.split(separator: ":", maxSplits: 1)
+            if parts.count == 2 {
+                values[parts[0].trimmingCharacters(in: .whitespaces)] = parts[1].trimmingCharacters(in: .whitespaces)
+            }
+        }
+        var status = PhoneStatus()
+        if let level = values["level"].flatMap(Int.init) {
+            let scale = values["scale"].flatMap(Int.init) ?? 100
+            status.batteryPercent = scale > 0 ? level * 100 / scale : level
+        }
+        if let code = values["status"].flatMap(Int.init) { status.charging = code == 2 || code == 5 }
+        return status
+    }
+
+    /// `df -k`: the last line's second and fourth columns are total and available 1K blocks.
+    static func parseDF(_ text: String) -> (free: Int64, total: Int64)? {
+        guard let line = text.split(whereSeparator: \.isNewline).last else { return nil }
+        let columns = line.split(whereSeparator: \.isWhitespace)
+        guard columns.count >= 4, let total = Int64(columns[1]), let free = Int64(columns[3]) else { return nil }
+        return (free * 1024, total * 1024)
+    }
+
     func roots() async throws -> [RemoteItem] {
         var roots = [directory(name: "Internal Storage", path: "/sdcard")]
         // Removable volumes are mounted as /storage/XXXX-XXXX.
