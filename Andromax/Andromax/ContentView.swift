@@ -61,7 +61,7 @@ struct SidebarView: View {
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("NO PHONE").font(Theme.display(30)).foregroundStyle(Color(hex: 0x6B7178))
+                        Text("NO PHONE").font(Theme.display(30)).foregroundStyle(Theme.muted)
                         Text("Plug in an Android phone with a USB cable. It shows up here.")
                             .font(.system(size: 12)).foregroundStyle(Theme.slate)
                     }
@@ -87,7 +87,7 @@ struct SidebarView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 7)
                         .background(RoundedRectangle(cornerRadius: 6).fill(current ? Theme.ink : .clear))
-                        .foregroundStyle(current ? Color.white : Theme.ink)
+                        .foregroundStyle(current ? Theme.inverse : Theme.ink)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

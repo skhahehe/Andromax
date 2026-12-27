@@ -55,9 +55,25 @@ final class Browser: ObservableObject {
     @Published private(set) var activity: Activity?
     @Published var selection = Set<RemoteItem.ID>()
     @Published var search = "" { didSet { if search != oldValue { relist() } } }
-    @Published var showHidden = false { didSet { relist() } }
-    /// Newest first, like the phone's own gallery; list view headers change it.
-    @Published var sortOrder = [KeyPathComparator(\RemoteItem.modifiedSort, order: .reverse)] { didSet { relist() } }
+    @Published var showHidden = UserDefaults.standard.bool(forKey: Prefs.showHidden) {
+        didSet {
+            UserDefaults.standard.set(showHidden, forKey: Prefs.showHidden)
+            relist()
+        }
+    }
+    /// Newest first (like the phone's gallery) or by name; list view headers can still re-sort.
+    @Published var sortNewest = UserDefaults.standard.bool(forKey: Prefs.sortNewest) {
+        didSet {
+            UserDefaults.standard.set(sortNewest, forKey: Prefs.sortNewest)
+            sortOrder = Self.order(newest: sortNewest)
+        }
+    }
+    @Published var sortOrder = Browser.order(newest: UserDefaults.standard.bool(forKey: Prefs.sortNewest)) { didSet { relist() } }
+
+    static func order(newest: Bool) -> [KeyPathComparator<RemoteItem>] {
+        newest ? [KeyPathComparator(\RemoteItem.modifiedSort, order: .reverse)]
+               : [KeyPathComparator(\RemoteItem.name, comparator: .localizedStandard)]
+    }
     @Published var alertMessage: String?
     @Published var summary: Summary?
     @Published var conflict: Conflict?
@@ -126,8 +142,10 @@ final class Browser: ObservableObject {
         }
         device = newDevice
         let available = newDevice?.transports ?? []
+        let preferred = Transport(rawValue: UserDefaults.standard.string(forKey: Prefs.transport) ?? "")
         let choice = chosenTransport.flatMap { available.contains($0) ? $0 : nil }
             ?? transport.flatMap { available.contains($0) ? $0 : nil }
+            ?? preferred.flatMap { available.contains($0) ? $0 : nil }
             ?? available.first
         connect(choice, force: false)
     }
@@ -197,6 +215,9 @@ final class Browser: ObservableObject {
                     guard current == generation else { return }
                     crumbs = [first]
                     items = listing
+                    if UserDefaults.standard.string(forKey: Prefs.openAt) == "camera" {
+                        go(to: [["DCIM", "Camera"]], quiet: true)
+                    }
                 } else {
                     items = roots
                 }
@@ -240,7 +261,7 @@ final class Browser: ObservableObject {
 
     /// Opens the first of `candidates` that exists in the main storage, e.g. [["DCIM", "Camera"]].
     /// An empty path opens the storage itself. Used by the sidebar shortcuts.
-    func go(to candidates: [[String]]) {
+    func go(to candidates: [[String]], quiet: Bool = false) {
         guard let backend else { return }
         generation += 1
         let current = generation
@@ -282,7 +303,7 @@ final class Browser: ObservableObject {
                     if usedCache { refresh() }
                     return
                 }
-                guard current == generation else { return }
+                guard current == generation, !quiet else { return }
                 alertMessage = "There's no “\(candidates.first?.last ?? "")” folder on this phone."
             } catch {
                 guard current == generation else { return }
@@ -426,8 +447,14 @@ final class Browser: ObservableObject {
     /// Progress callbacks arrive hundreds of times a second; the UI only needs about 15.
     private var lastPublish = Date.distantPast
 
+    /// Where Copy to Mac saves: the folder chosen in Settings, or Downloads.
     static var downloadsFolder: URL {
-        FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSHomeDirectory())
+        var isFolder: ObjCBool = false
+        if let path = UserDefaults.standard.string(forKey: Prefs.copyFolder), !path.isEmpty,
+           FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSHomeDirectory())
     }
 
     func upload(_ urls: [URL]) {
@@ -626,6 +653,9 @@ final class Browser: ObservableObject {
         } else if job.completion == nil {
             let place = uploading ? (device?.name ?? "phone") : (job.destination?.lastPathComponent ?? "Mac")
             summary = Summary(text: "\(job.deleteAfterwards ? "Moved" : "Copied") \(count == 1 ? noun : "\(count) items") to \(place)", reveal: produced)
+            if !produced.isEmpty, UserDefaults.standard.bool(forKey: Prefs.revealAfterCopy) {
+                NSWorkspace.shared.activateFileViewerSelecting(produced)
+            }
         }
     }
 

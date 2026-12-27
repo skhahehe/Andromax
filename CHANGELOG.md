@@ -2,6 +2,15 @@
 
 Every push to `main` is released automatically with the next patch version (see the README). Dates are when the release was built.
 
+## 1.0.4 — 2026-12-28
+
+### Settings you can actually use
+- **Appearance:** System, Light or Dark. The whole app switches immediately, and the ink-and-yellow look has a proper dark version (photos and videos still sit on black, and text on yellow stays dark).
+- **General:** default view (grid or list), tile size (small, medium, large), sort files (newest first or by name), show hidden files, preferred connection (automatic, ADB or MTP), and open phones at (main storage or Camera photos).
+- **Copies & Viewer:** choose where Copy to Mac saves (Downloads by default), Show in Finder after copying, and autoplay videos in the big viewer.
+- **Cache:** live sizes and Clear Cache (from 1.0.3).
+- **About:** version, developer, links to the source, issues, changelog and releases, and the license and credits.
+
 ## 1.0.3 — 2026-12-28
 
 ### Cache control

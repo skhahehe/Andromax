@@ -23,6 +23,10 @@ Andromax is and will always be **free and open source**.
 
 ![Every copy is shown as a boarding pass: from, to, files, size, speed, time left](docs/screenshots/copying.png)
 
+| Dark mode | Settings |
+|---|---|
+| ![The same look in dark mode](docs/screenshots/dark.png) | ![Settings: appearance, view, sorting, connection and more](docs/screenshots/settings.png) |
+
 *Screenshots use the built-in demo phone (generated pictures), not anyone's real files.*
 
 ## Features
@@ -32,6 +36,7 @@ Andromax is and will always be **free and open source**.
 - **Every copy is a boarding pass:** from, to, files, size, live speed and time left, then a "Copies today" board
 - **NEW tags** on everything added since you last connected the phone, with a one-click **Copy to Mac** for all of them
 - **Battery and free space** from the phone, over MTP as well as ADB
+- **Light, dark or follow the system**, plus settings for default view, tile size, sorting, hidden files, preferred connection, where phones open, where copies go, Show in Finder after copying and video autoplay
 
 - Native SwiftUI app, universal binary for **Intel and Apple Silicon** Macs (macOS 13 Ventura or later)
 - Detects phones the moment they are plugged in and opens their main storage
@@ -135,7 +140,8 @@ Andromax/Andromax/
   Theme.swift          colours, type and small shared pieces
   Thumbnails.swift     lazy, disk-cached thumbnails
   Cache.swift          1 GB thumbnail cap, temporary files, clearing
-  SettingsView.swift   Settings → Cache (live sizes, Clear Cache)
+  SettingsView.swift   Settings: General, Copies & Viewer, Cache, About
+  Prefs.swift          settings keys, defaults, appearance
   PhoneStream.swift    plays video/audio off the phone in cached 4 MB chunks with read-ahead
   DemoBackend.swift    the demo phone (-demo YES)
   Browser.swift        navigation, file operations, transfer queue

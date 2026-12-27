@@ -6,19 +6,20 @@ import AVKit
 struct Viewer: View {
     @EnvironmentObject private var browser: Browser
     let item: RemoteItem
+    @AppStorage(Prefs.autoplay) private var autoplay = true
 
     private var files: [RemoteItem] { browser.visibleItems.filter { !$0.isDirectory } }
     private var index: Int? { files.firstIndex(of: item) }
 
     var body: some View {
         ZStack {
-            Theme.ink.opacity(0.55).ignoresSafeArea().onTapGesture(perform: close)
+            Color.black.opacity(0.55).ignoresSafeArea().onTapGesture(perform: close)
             VStack(spacing: 0) {
                 header
                 stage
                 facts
             }
-            .background(Color.white)
+            .background(Theme.surface)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .shadow(color: .black.opacity(0.35), radius: 30, y: 14)
             .padding(28)
@@ -45,11 +46,11 @@ struct Viewer: View {
                 .help("Copy to Downloads")
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
-        .overlay(alignment: .bottom) { Rectangle().fill(Color(hex: 0xD9DCE0)).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.divider).frame(height: 1) }
     }
 
     private var stage: some View {
-        MediaStage(item: item, autoplay: true)
+        MediaStage(item: item, autoplay: autoplay)
     }
 
     private var facts: some View {
@@ -68,7 +69,7 @@ struct Viewer: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .leading) { Rectangle().fill(Color(hex: 0xD9DCE0)).frame(width: 1) }
+        .overlay(alignment: .leading) { Rectangle().fill(Theme.divider).frame(width: 1) }
     }
 
     /// Arrow keys and Esc, active only while the viewer is open.
@@ -110,14 +111,14 @@ struct MediaStage: View {
 
     var body: some View {
         ZStack {
-            Theme.ink
+            Theme.stage
             if isPhoto {
                 // The tile's copy at once, swapped for the full photo a moment later; no spinner.
                 if let shown = photo ?? browser.thumbnails.cachedPhoto(item) ?? browser.thumbnails.cached(item) {
                     Image(nsImage: shown).resizable().scaledToFit()
                 }
                 if let failure {
-                    Text(failure).font(.system(size: 12)).foregroundStyle(.white).padding(10).background(Theme.ink.opacity(0.7))
+                    Text(failure).font(.system(size: 12)).foregroundStyle(.white).padding(10).background(Theme.stage.opacity(0.7))
                 }
             } else if PhoneStream.canStream(item) {
                 StreamPlayer(item: item, autoplay: autoplay).id(item.id)
@@ -135,8 +136,7 @@ struct MediaStage: View {
                     } else if browser.thumbnails.cached(item) == nil || item.size > 20_000_000 {
                         let live = browser.activity?.name == item.name ? browser.activity : nil
                         Text("LOADING \(Format.bytes(item.size))").font(Theme.display(16)).tracking(0.9).foregroundStyle(.white)
-                        InkBar(fraction: live?.fraction, height: 4, track: .white.opacity(0.25))
-                            .colorInvert()
+                        InkBar(fraction: live?.fraction, height: 4, track: .white.opacity(0.25), fill: .white)
                             .frame(maxWidth: 220)
                     }
                 }

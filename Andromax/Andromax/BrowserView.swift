@@ -5,6 +5,7 @@ import QuickLook
 struct BrowserView: View {
     @EnvironmentObject fileprivate var browser: Browser
 
+    @AppStorage(Prefs.tileSize) private var tileSize = "medium"
     @State private var dropTargeted = false
     @State private var showNewFolder = false
     @State private var folderName = ""
@@ -16,7 +17,7 @@ struct BrowserView: View {
         VStack(spacing: 0) {
             if browser.device != nil, browser.transport != nil {
                 PathBar()
-                Rectangle().fill(Color(hex: 0xE1E4E7)).frame(height: 1)
+                Rectangle().fill(Theme.divider).frame(height: 1)
                 if !browser.newItems.isEmpty && !browser.newDismissed { newStrip }
             }
             content
@@ -24,10 +25,10 @@ struct BrowserView: View {
                 .overlay {
                     if dropTargeted && browser.canModify { dropOverlay }
                 }
-            Rectangle().fill(Color(hex: 0xE1E4E7)).frame(height: 1)
+            Rectangle().fill(Theme.divider).frame(height: 1)
             BottomBar()
         }
-        .background(Color.white)
+        .background(Theme.surface)
         .navigationTitle(browser.crumbs.last?.name ?? browser.device?.name ?? "Andromax")
         .toolbar { toolbar }
         .searchable(text: $browser.search, prompt: "Search this folder")
@@ -118,7 +119,7 @@ struct BrowserView: View {
                     }
                 }
                 if !files.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 6)], spacing: 10) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: Prefs.tileMinimum(tileSize)), spacing: 6)], spacing: 10) {
                         ForEach(files) { item in
                             Tile(item: item, selected: browser.selection.contains(item.id), isNew: browser.isNew(item),
                                  query: browser.search, thumbnails: browser.thumbnails)
@@ -129,7 +130,7 @@ struct BrowserView: View {
             }
             .padding(EdgeInsets(top: 14, leading: 18, bottom: 14, trailing: 18))
         }
-        .background(Color.white)
+        .background(Theme.surface)
         .contextMenu { contextMenu(for: []) }
         .onDeleteCommand {
             if !browser.selectedItems.isEmpty { deleteTargets = browser.selectedItems }
@@ -184,7 +185,7 @@ struct BrowserView: View {
         let total = fresh.reduce(Int64(0)) { $0 + $1.size }
         return HStack(spacing: 12) {
             Text("\(fresh.count) NEW").font(Theme.display(15)).tracking(0.6)
-                .padding(.horizontal, 7).padding(.vertical, 1).background(Theme.alert)
+                .padding(.horizontal, 7).padding(.vertical, 1).background(Theme.alert).foregroundStyle(Theme.onAlert)
             Text("since you last connected\(browser.newSince.map { ", \(Format.date.string(from: $0))" } ?? "") · \(Format.bytes(total))")
                 .font(.system(size: 13)).foregroundStyle(Theme.slate).lineLimit(1)
             Spacer()
@@ -196,7 +197,7 @@ struct BrowserView: View {
             Button("Not now") { browser.newDismissed = true }.buttonStyle(PassButtonStyle())
         }
         .padding(.horizontal, 18).padding(.vertical, 10)
-        .overlay(alignment: .bottom) { Rectangle().fill(Color(hex: 0xE1E4E7)).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.divider).frame(height: 1) }
     }
 
     private var dropOverlay: some View {
@@ -232,7 +233,7 @@ struct BrowserView: View {
                         .frame(width: 18)
                     Text(highlighted(item.name, browser.search)).lineLimit(1).truncationMode(.middle)
                     if browser.isNew(item) {
-                        Text("NEW").font(Theme.display(12)).tracking(0.6).padding(.horizontal, 4).background(Theme.alert)
+                        Text("NEW").font(Theme.display(12)).tracking(0.6).padding(.horizontal, 4).background(Theme.alert).foregroundStyle(Theme.onAlert)
                     }
                 }
             }
@@ -251,7 +252,7 @@ struct BrowserView: View {
         }
         .scrollContentBackground(.hidden)
         .plainRows()
-        .background(Color.white)
+        .background(Theme.surface)
         .contextMenu(forSelectionType: RemoteItem.ID.self) { ids in
             contextMenu(for: browser.items.filter { ids.contains($0.id) })
         } primaryAction: { ids in
@@ -513,7 +514,7 @@ private struct Tile: View {
                     }
                     .clipped()
                 if isNew {
-                    Text("NEW").font(Theme.display(12)).tracking(0.7).padding(.horizontal, 5).background(Theme.alert).foregroundStyle(Theme.ink)
+                    Text("NEW").font(Theme.display(12)).tracking(0.7).padding(.horizontal, 5).background(Theme.alert).foregroundStyle(Theme.onAlert)
                 }
             }
             .overlay(Rectangle().stroke(Theme.ink, lineWidth: selected ? 3 : 0))
@@ -563,7 +564,7 @@ private struct FolderChip: View {
         .padding(.horizontal, 10)
         .frame(height: 34)
         .background(selected ? Theme.ink : Theme.panel)
-        .foregroundStyle(selected ? Color.white : Theme.ink)
+        .foregroundStyle(selected ? Theme.inverse : Theme.ink)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Folder \(item.name)")
@@ -576,7 +577,7 @@ private func highlighted(_ name: String, _ query: String) -> AttributedString {
     var text = AttributedString(name)
     if !query.isEmpty, let range = text.range(of: query, options: .caseInsensitive) {
         text[range].backgroundColor = Theme.alert
-        text[range].foregroundColor = Theme.ink
+        text[range].foregroundColor = Theme.onAlert
     }
     return text
 }
@@ -632,7 +633,7 @@ private struct BottomBar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white)
+        .background(Theme.surface)
     }
 
     private var status: some View {

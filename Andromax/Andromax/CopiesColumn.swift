@@ -77,7 +77,7 @@ private struct PreviewPanel: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 7)
         }
-        .background(Color.white)
+        .background(Theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.ink))
     }
@@ -100,7 +100,7 @@ private struct CopyPass: View {
             .font(Theme.display(16)).tracking(0.9)
             .padding(.horizontal, 14).padding(.vertical, 10)
             .background(headBackground)
-            .foregroundStyle(record.state == .copying ? Theme.ink : .white)
+            .foregroundStyle(headInk)
 
             HStack(alignment: .bottom, spacing: 8) {
                 endpoint("From", record.toPhone ? "MAC" : phone, alignment: .leading)
@@ -131,7 +131,7 @@ private struct CopyPass: View {
                 Rectangle().stroke(Theme.ink, style: StrokeStyle(lineWidth: 1, dash: [4, 3])).frame(height: 1)
             }
         }
-        .background(Color.white)
+        .background(Theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.ink))
     }
@@ -142,6 +142,14 @@ private struct CopyPass: View {
         case .arrived: return "ARRIVED"
         case .failed: return "DIDN'T ARRIVE"
         case .cancelled: return "CANCELLED"
+        }
+    }
+
+    private var headInk: Color {
+        switch record.state {
+        case .copying: return Theme.onAlert
+        case .arrived: return Theme.inverse
+        case .failed, .cancelled: return .white
         }
     }
 
@@ -179,7 +187,7 @@ private struct CopyPass: View {
     private func cells(_ items: [(String, String)]) -> some View {
         HStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                if index > 0 { Rectangle().fill(Color(hex: 0xD9DCE0)).frame(width: 1) }
+                if index > 0 { Rectangle().fill(Theme.divider).frame(width: 1) }
                 VStack(alignment: .leading, spacing: 1) {
                     FieldLabel(item.0)
                     Text(item.1).font(.system(size: 14, weight: .semibold)).monospacedDigit().lineLimit(1).truncationMode(.middle)
@@ -189,7 +197,7 @@ private struct CopyPass: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .overlay(alignment: .top) { Rectangle().fill(Color(hex: 0xD9DCE0)).frame(height: 1) }
+        .overlay(alignment: .top) { Rectangle().fill(Theme.divider).frame(height: 1) }
     }
 
     static let clock: DateFormatter = {
@@ -228,7 +236,7 @@ private struct Board: View {
                         .font(.system(size: 12))
                         .padding(.vertical, 8)
                         .background(record.state == .copying ? Theme.alert.opacity(0.18) : .clear)
-                        .overlay(alignment: .bottom) { Rectangle().fill(Color(hex: 0xDDE0E3)).frame(height: 1) }
+                        .overlay(alignment: .bottom) { Rectangle().fill(Theme.divider).frame(height: 1) }
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel("\(record.toPhone ? "To phone" : "To Mac"), \(record.name), \(status(record))")
                     }
