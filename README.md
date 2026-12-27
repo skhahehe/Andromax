@@ -42,7 +42,7 @@ Andromax is and will always be **free and open source**.
 - Asks before replacing files that already exist on the phone; never overwrites anything on your Mac
 - New folder, rename, delete, search, sort, show/hide hidden files
 - Opens folders with thousands of photos (DCIM/Camera) in a couple of seconds; folders you have opened reopen instantly
-- Thumbnails load lazily (only what's on screen, four at a time) and are cached on disk, so each photo is read from the phone once
+- Thumbnails load lazily (only what's on screen, four at a time) and are cached on disk, so each photo is read from the phone once. The cache is capped at 1 GB (least recently viewed go first), and **Settings → Cache** shows its size live and clears it
 - Sets itself up: on first run, if the Mac has no `adb`, Andromax downloads Google's official Android platform-tools (about 16 MB), checks they are signed by Google, and uses them. An `adb` you already have (Android Studio, Homebrew) is always preferred
 
 ## Tested phones
@@ -134,6 +134,8 @@ Andromax/Andromax/
   Viewer.swift         big viewer and the shared media view (photos, streaming video, Quick Look)
   Theme.swift          colours, type and small shared pieces
   Thumbnails.swift     lazy, disk-cached thumbnails
+  Cache.swift          1 GB thumbnail cap, temporary files, clearing
+  SettingsView.swift   Settings → Cache (live sizes, Clear Cache)
   PhoneStream.swift    plays video/audio off the phone in cached 4 MB chunks with read-ahead
   DemoBackend.swift    the demo phone (-demo YES)
   Browser.swift        navigation, file operations, transfer queue

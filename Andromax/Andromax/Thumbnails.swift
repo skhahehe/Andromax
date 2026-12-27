@@ -13,18 +13,18 @@ final class Thumbnails {
     private let gate = Gate(limit: 4)
     weak var backend: FileBackend?
 
-    /// Finished tiles survive restarts, so each file is read from the phone once.
-    private static let folder: URL = {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let folder = base.appendingPathComponent("Andromax/Thumbnails", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder
-    }()
+    /// Finished tiles survive restarts, so each file is read from the phone once (see `Cache`).
+    private static var folder: URL { Cache.thumbnails }
+    /// Tiles saved since the last size check; the cache is trimmed every 100.
+    private var saved = 0
 
     /// Whole photos bigger than this aren't worth reading just for a tile.
     private static let largestPhoto: Int64 = 40_000_000
 
-    init() { memory.countLimit = 3000 }
+    init() {
+        memory.countLimit = 3000
+        Task.detached(priority: .utility) { Cache.trimThumbnails() }
+    }
 
     static func canPreview(_ item: RemoteItem) -> Bool {
         !item.isDirectory && (item.symbol == "photo.fill" || PhoneStream.isVideo(item))
@@ -39,6 +39,7 @@ final class Thumbnails {
 
         // Disk first: no phone round trip at all.
         if let image = await Task.detached(priority: .userInitiated, operation: { Self.decode(try? Data(contentsOf: file)) }).value {
+            Task.detached(priority: .utility) { Cache.touch(file) }
             return remember(image, for: item)
         }
 
@@ -58,7 +59,12 @@ final class Thumbnails {
             frame = await Task.detached(priority: .userInitiated) { Self.decode(data) }.value
         }
         guard let frame else { return nil }
-        Task.detached(priority: .utility) { Self.save(frame, to: file) }
+        saved += 1
+        let trim = saved % 100 == 0
+        Task.detached(priority: .utility) {
+            Self.save(frame, to: file)
+            if trim { Cache.trimThumbnails() }
+        }
         return remember(frame, for: item)
     }
 

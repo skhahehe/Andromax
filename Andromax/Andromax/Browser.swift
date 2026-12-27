@@ -166,6 +166,8 @@ final class Browser: ObservableObject {
         status = PhoneStatus()
         listings = [:]
         previewFiles = [:]
+        // Full copies made for previews and drags belong to this connection.
+        Task.detached(priority: .utility) { Cache.clearTemporary() }
         viewing = nil
 
         guard let device, let choice else { return }
@@ -468,8 +470,7 @@ final class Browser: ObservableObject {
     /// Downloads one item into a temporary folder; used when a file is dragged out to Finder.
     func fetchForDrag(_ item: RemoteItem, listed: Bool = true) async throws -> URL {
         guard let backend else { throw TransferError("The phone was disconnected.") }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Andromax-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let folder = try Cache.newTemporaryFolder()
         return try await withCheckedThrowingContinuation { continuation in
             var job = Job(kind: .download, backend: backend)
             job.downloads = [item]

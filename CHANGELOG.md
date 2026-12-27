@@ -2,6 +2,13 @@
 
 Every push to `main` is released automatically with the next patch version (see the README). Dates are when the release was built.
 
+## 1.0.3 — 2026-12-28
+
+### Cache control
+- New **Settings** window (Andromax → Settings…, ⌘,) with a **Cache** section that updates live while it's open: thumbnail cache used out of 1 GB with a bar, temporary files, and a **Clear Cache** button.
+- The thumbnail cache is capped at **1 GB**. Once it reaches that, the tiles looked at longest ago are removed first, down to 900 MB, so it doesn't trim again after every new tile. It's checked at launch and every 100 new tiles. Opening a tile counts as using it.
+- Temporary full files (made for previews and drags to Finder) now live in their own folder. They're deleted when the phone disconnects, when Andromax quits, and at the next launch after a crash.
+
 ## 1.0.2 — 2026-12-28
 
 - Added this changelog and `PRODUCT.md` (who Andromax is for, what it promises, and the principles the design follows).
